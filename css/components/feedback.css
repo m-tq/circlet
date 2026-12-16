@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SYNTEQ UI — FEEDBACK & STATUS (components/feedback.css)
+   SYNTEQ UI - FEEDBACK & STATUS (components/feedback.css)
    Alert, progress, breadcrumb, empty state, spinner, skeleton polish.
    Flat-surface model: hairline borders + colored accent rail, no fills.
    ========================================================================== */
@@ -17,6 +17,7 @@
   color: var(--sq-text);
   font-size: var(--sq-text-sm);
   line-height: var(--sq-leading-base);
+  animation: sq-fade-up var(--sq-dur-normal) var(--sq-ease) both;
 }
 
 .sq-alert--info {
@@ -72,6 +73,8 @@
 }
 
 .sq-alert__dismiss {
+  position: relative;
+  overflow: hidden;
   flex-shrink: 0;
   width: 20px;
   height: 20px;
@@ -81,13 +84,18 @@
   border-radius: var(--sq-radius-micro);
   color: var(--sq-text-subtle);
   cursor: pointer;
-  transition: background-color var(--sq-dur-instant) var(--sq-ease),
-              color var(--sq-dur-instant) var(--sq-ease);
+  transition: background-color var(--sq-dur-fast) var(--sq-ease),
+              color var(--sq-dur-fast) var(--sq-ease),
+              transform var(--sq-dur-fast) var(--sq-ease);
 }
 
 .sq-alert__dismiss:hover {
   background: var(--sq-hover);
   color: var(--sq-text-strong);
+}
+
+.sq-alert__dismiss:active {
+  transform: scale(var(--sq-motion-press-scale-sm));
 }
 
 /* ---- Progress Bar ---- */
@@ -131,7 +139,8 @@
   height: 100%;
   background: var(--sq-brand);
   border-radius: var(--sq-radius-pill);
-  transition: width var(--sq-dur-slow) var(--sq-ease);
+  transition: width var(--sq-dur-slow) var(--sq-ease),
+              background-color var(--sq-dur-fast) var(--sq-ease);
 }
 
 .sq-progress__fill--info {
@@ -229,11 +238,16 @@
   gap: var(--sq-space-2);
   color: var(--sq-text-subtle);
   text-decoration: none;
-  transition: color var(--sq-dur-instant) var(--sq-ease);
+  transition: color var(--sq-dur-fast) var(--sq-ease),
+              transform var(--sq-dur-fast) var(--sq-ease);
 }
 
 .sq-breadcrumb__item:hover {
   color: var(--sq-text);
+}
+
+.sq-breadcrumb__item:active {
+  transform: scale(var(--sq-motion-press-scale));
 }
 
 .sq-breadcrumb__item[aria-current="page"] {
@@ -264,7 +278,6 @@
   width: 48px;
   height: 48px;
   color: var(--sq-text-subtle);
-  opacity: 0.5;
 }
 
 .sq-empty__title {
@@ -286,7 +299,7 @@
 
 /* ---- Skeleton (single source of truth; motion.css no longer duplicates it) ---- */
 .sq-skeleton {
-  background: linear-gradient(90deg, var(--sq-inset) 0%, var(--sq-hover) 50%, var(--sq-inset) 100%);
+  background: linear-gradient(90deg, var(--sq-skeleton-a) 0%, var(--sq-skeleton-b) 50%, var(--sq-skeleton-a) 100%);
   background-size: 200% 100%;
   animation: sq-shimmer 1.4s infinite linear;
   border-radius: var(--sq-radius-micro);
@@ -343,39 +356,48 @@
   color: var(--sq-text);
   font-size: var(--sq-text-xs);
   line-height: 1.5;
+  transition: border-color var(--sq-dur-fast) var(--sq-ease),
+              background-color var(--sq-dur-fast) var(--sq-ease),
+              transform var(--sq-dur-fast) var(--sq-ease);
+}
+
+.sq-tag:hover {
+  border-color: var(--sq-line-strong);
 }
 
 .sq-tag--brand {
   background: color-mix(in srgb, var(--sq-brand) 10%, transparent);
   border-color: var(--sq-brand);
-  color: color-mix(in srgb, var(--sq-brand) var(--sq-status-ink-mix), var(--sq-text-strong));
+  color: var(--sq-brand-ink);
 }
 
 .sq-tag--info {
   background: color-mix(in srgb, var(--sq-status-info) 10%, transparent);
   border-color: var(--sq-status-info);
-  color: color-mix(in srgb, var(--sq-status-info) var(--sq-status-ink-mix), var(--sq-text-strong));
+  color: var(--sq-status-info-ink);
 }
 
 .sq-tag--ok {
   background: color-mix(in srgb, var(--sq-status-running) 10%, transparent);
   border-color: var(--sq-status-running);
-  color: color-mix(in srgb, var(--sq-status-running) var(--sq-status-ink-mix), var(--sq-text-strong));
+  color: var(--sq-status-running-ink);
 }
 
 .sq-tag--warn {
   background: color-mix(in srgb, var(--sq-status-warning) 10%, transparent);
   border-color: var(--sq-status-warning);
-  color: color-mix(in srgb, var(--sq-status-warning) var(--sq-status-ink-mix), var(--sq-text-strong));
+  color: var(--sq-status-warning-ink);
 }
 
 .sq-tag--err {
   background: color-mix(in srgb, var(--sq-status-error) 10%, transparent);
   border-color: var(--sq-status-error);
-  color: color-mix(in srgb, var(--sq-status-error) var(--sq-status-ink-mix), var(--sq-text-strong));
+  color: var(--sq-status-error-ink);
 }
 
 .sq-tag__dismiss {
+  position: relative;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -384,14 +406,19 @@
   margin-left: var(--sq-space-1);
   border-radius: 50%;
   cursor: pointer;
-  transition: background-color var(--sq-dur-instant) var(--sq-ease);
+  transition: background-color var(--sq-dur-fast) var(--sq-ease),
+              transform var(--sq-dur-fast) var(--sq-ease);
 }
 
 .sq-tag__dismiss:hover {
   background: color-mix(in srgb, currentColor 20%, transparent);
 }
 
-/* ── Responsive ─────────────────────────────────────────────────── */
+.sq-tag__dismiss:active {
+  transform: scale(var(--sq-motion-press-scale-sm));
+}
+
+/* -- Responsive --------------------------------------------------- */
 @media (max-width: 600px) {
   .sq-alert {
     padding: var(--sq-space-3);

@@ -4,7 +4,7 @@ const BOOKMARK_LIMIT = 200;
 
 export const IDENTITY_MAINNET = "octH1GEiwunjEZyiBMjp1ETy1VUJJKEEnsMRZ8P2AvTC3et";
 export const IDENTITY_DEVNET = "oct2Tdnmgh8qtvhC82W9VhoRJcLkAhNRCbnEEPhCUPX5b7m";
-export const IDENTITY_LOCAL = "oct88XsisoJGg9LRegEkBHoBaGcX7HjVvHqLxZBbhkyzYD9";
+export const IDENTITY_LOCAL = "octFLv8SyHnr3oeJ2aeqjrXWPWEpu7g8XC9dwqP2dsPmHkr";
 
 export const DEFAULT_NETWORKS = [
   {
@@ -92,7 +92,8 @@ function normalizeNetwork(input, fallbackIndex = 0) {
   const identity = String(input.identity || input.identityProvider || "").trim();
   const name = String(input.name || "").trim();
   if (!name || !rpcUrls.length) return null;
-  const id = String(input.id || `${safeNetworkType(input.type)}-${fallbackIndex}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`).trim();
+  const rawId = String(input.id || `${safeNetworkType(input.type)}-${fallbackIndex}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`).trim();
+  const id = rawId === "local-lab" ? "local" : rawId;
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(id)) return null;
   return {
     id,
@@ -116,7 +117,7 @@ function normalizeRecentEntry(input) {
     path,
     display: String(input.display || circleId).slice(0, 512),
     title: String(input.title || "").slice(0, 120),
-    networkId: String(input.networkId || "").slice(0, 64),
+    networkId: (String(input.networkId || "") === "local-lab" ? "local" : String(input.networkId || "")).slice(0, 64),
     mode: String(input.mode || "").slice(0, 32),
     at: Number(input.at) || Date.now()
   };
@@ -335,8 +336,9 @@ export async function patchSettings(patch) {
 
 export async function setActiveNetwork(networkId) {
   const settings = await loadSettings();
-  if (!settings.networks.some((network) => network.id === networkId)) return settings;
-  return saveSettings({ ...settings, activeNetworkId: networkId });
+  const target = networkId === "local-lab" ? "local" : networkId;
+  if (!settings.networks.some((network) => network.id === target)) return settings;
+  return saveSettings({ ...settings, activeNetworkId: target });
 }
 
 export function activeNetwork(settings) {

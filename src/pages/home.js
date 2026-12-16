@@ -148,13 +148,32 @@ function renderNetwork() {
   els.remotePolicy.textContent = state.settings.allowRemoteNetwork ? "inline + optional runtime HTTPS" : "disabled";
 
   els.networkSeg.replaceChildren();
-  for (const candidate of state.settings.networks) {
+  const isLocalEntry = (entry) => entry.id === "local" ||
+    entry.id === "local-lab" ||
+    entry.type === "local" ||
+    /local/i.test(entry.id || "");
+  const groups = new Map();
+  for (const entry of state.settings.networks) {
+    const group = isLocalEntry(entry) ? "local" : entry.type;
+    if (!groups.has(group) || entry.id === network.id) groups.set(group, entry);
+  }
+  const ordered = ["mainnet", "devnet", "local"]
+    .map((group) => groups.get(group))
+    .filter(Boolean);
+  for (const [group, entry] of groups) {
+    if (!ordered.some((candidate) => (isLocalEntry(candidate) ? "local" : candidate.type) === group)) {
+      ordered.push(entry);
+    }
+  }
+  for (const candidate of ordered) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `sq-seg__btn${candidate.id === network.id ? " sq-seg__btn--active" : ""}`;
+    const isLocal = isLocalEntry(candidate);
+    const isActive = candidate.id === network.id || (isLocal && isLocalEntry(network));
+    button.className = `sq-seg__btn${isActive ? " sq-seg__btn--active" : ""}`;
     button.dataset.network = candidate.id;
-    button.setAttribute("aria-pressed", String(candidate.id === network.id));
-    button.textContent = candidate.id === "local"
+    button.setAttribute("aria-pressed", String(isActive));
+    button.textContent = isLocal
       ? "Local"
       : candidate.type === "mainnet"
         ? "Mainnet"

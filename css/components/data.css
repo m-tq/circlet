@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SYNTEQ UI — 10. TEXT-FIRST DATA VIZ (components/data.css)
+   SYNTEQ UI - 10. TEXT-FIRST DATA VIZ (components/data.css)
    Simplest visualization: stat blocks, key-value rows, slim gauges,
    inline sparklines, and a tiny bar chart. No card chrome around them.
    ========================================================================== */
@@ -41,7 +41,7 @@
 .sq-stat__delta--up { color: var(--sq-status-running); }
 .sq-stat__delta--down { color: var(--sq-status-error); }
 
-/* ---- Key-value rows (no card — hairline between rows) ---- */
+/* ---- Key-value rows (no card - hairline between rows) ---- */
 .sq-kv {
   display: flex;
   flex-direction: column;
@@ -118,7 +118,8 @@
   width: 0%;
   border-radius: 999px;
   background: var(--sq-text-strong);
-  transition: width var(--sq-dur-slow) var(--sq-ease);
+  transition: width var(--sq-dur-slow) var(--sq-ease),
+              background-color var(--sq-dur-fast) var(--sq-ease);
 }
 .sq-gauge__fill--info { background: var(--sq-status-info); }
 .sq-gauge__fill--ok { background: var(--sq-status-running); }
@@ -148,15 +149,25 @@
 .sq-spark__area {
   fill: var(--sq-brand);
   opacity: 0.12;
+  animation: sq-spark-area-in var(--sq-dur-slow) var(--sq-ease);
 }
 .sq-spark__dot {
   fill: var(--sq-brand);
+  animation: sq-spark-dot-in var(--sq-dur-normal) var(--sq-ease) backwards;
+}
+@keyframes sq-spark-area-in {
+  from { opacity: 0; }
+  to   { opacity: 0.12; }
+}
+@keyframes sq-spark-dot-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
 }
 .sq-spark--out .sq-spark__line { stroke: var(--sq-tel-out); }
 .sq-spark--out .sq-spark__area { fill: var(--sq-tel-out); }
 .sq-spark--out .sq-spark__dot { fill: var(--sq-tel-out); }
 
-/* ---- Tiny bar chart (network I/O) — text-first alt ---- */
+/* ---- Tiny bar chart (network I/O) - text-first alt ---- */
 .sq-bars {
   display: grid;
   grid-template-columns: repeat(var(--sq-bars-cols, 24), 1fr);
@@ -176,6 +187,12 @@
      no seam and cannot overflow the chart when their values sum above 100. */
   border-radius: var(--sq-radius-micro) var(--sq-radius-micro) 0 0;
   overflow: hidden;
+  transform-origin: bottom;
+  animation: sq-bar-col-in var(--sq-dur-slow) var(--sq-ease) backwards;
+}
+@keyframes sq-bar-col-in {
+  from { opacity: 0; transform: scaleY(0); }
+  to   { opacity: 1; transform: scaleY(1); }
 }
 .sq-bars__seg {
   width: 100%;
@@ -216,21 +233,14 @@
   background: var(--sq-status-running);
   flex-shrink: 0;
 }
-.sq-dot--stopped { background: var(--sq-status-error); }
 .sq-dot--reboot { background: var(--sq-status-warning); animation: sq-pulse 1s infinite ease-in-out; }
-/* Semantic variants (kept separate from --stopped/--reboot for back-compat) */
+/* Semantic variants (kept separate from --reboot for back-compat) */
 .sq-dot--info  { background: var(--sq-status-info); }
 .sq-dot--ok    { background: var(--sq-status-running); }
 .sq-dot--warn  { background: var(--sq-status-warning); }
 .sq-dot--err   { background: var(--sq-status-error); }
 .sq-dot--idle  { background: var(--sq-text-subtle); }
-/* Dots nested in a badge follow the badge's type scale */
-/* DEPRECATED: a badge already carries the state colour. Pick one signal per
-   state - .sq-status (dot + text) OR .sq-badge--ok|warn|err (colour + text).
-   Kept only so legacy markup still shrinks the stray dot. */
-.sq-badge .sq-dot { width: 5px; height: 5px; }
-
-/* ---- Data table — slim, hairline rows, tabular numbers ---- */
+/* ---- Data table - slim, hairline rows, tabular numbers ---- */
 .sq-table-wrap {
   width: 100%;
   overflow-x: auto;
@@ -262,6 +272,8 @@
   border-top: var(--sq-line-h) solid var(--sq-line);
   color: var(--sq-text);
   white-space: nowrap;
+  transition: background-color var(--sq-dur-fast) var(--sq-ease),
+              color var(--sq-dur-fast) var(--sq-ease);
 }
 .sq-table tbody tr:first-child td { border-top: none; }
 .sq-table tbody tr:hover td { background: var(--sq-hover); }
@@ -278,7 +290,7 @@
   .sq-table th, .sq-table td { padding: var(--sq-space-2); }
 }
 
-/* ---- Log viewer — mono rows with level accents ---- */
+/* ---- Log viewer - mono rows with level accents ---- */
 .sq-log {
   display: flex;
   flex-direction: column;
@@ -310,6 +322,7 @@
   padding: 3px var(--sq-space-2);
   border-left: 2px solid transparent;
   min-width: 0;
+  transition: background-color var(--sq-dur-fast) var(--sq-ease);
 }
 .sq-log__row:hover { background: var(--sq-hover); }
 .sq-log__row--info { border-left-color: color-mix(in srgb, var(--sq-status-info) 70%, transparent); }
@@ -332,10 +345,10 @@
   letter-spacing: 0.04em;
   color: var(--sq-text-subtle);
 }
-.sq-log__level--info { color: color-mix(in srgb, var(--sq-status-info) var(--sq-status-ink-mix), var(--sq-text-strong)); }
-.sq-log__level--warn { color: color-mix(in srgb, var(--sq-status-warning) var(--sq-status-ink-mix), var(--sq-text-strong)); }
+.sq-log__level--info { color: var(--sq-status-info-ink); }
+.sq-log__level--warn { color: var(--sq-status-warning-ink); }
 .sq-log__level--error,
-.sq-log__level--fatal { color: color-mix(in srgb, var(--sq-status-error) var(--sq-status-ink-mix), var(--sq-text-strong)); }
+.sq-log__level--fatal { color: var(--sq-status-error-ink); }
 .sq-log__comp {
   flex-shrink: 0;
   min-width: 62px;

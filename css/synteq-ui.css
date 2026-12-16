@@ -1,13 +1,13 @@
 /* ==========================================================================
-   SYNTEQ UI — MASTER STYLESHEET (css/synteq-ui.css)
+   SYNTEQ UI - MASTER STYLESHEET (css/synteq-ui.css)
    Lean, viewport-locked, line-separator architecture. No cards.
 
    Design rules (six hard rules):
-   1. Body never scrolls — only in-content regions scroll.
+   1. Body never scrolls - only in-content regions scroll.
    2. Responsive on any screen type (fluid type + breakpoint grid).
-   3. Simple & lightweight — minimal token set, flat surfaces.
-   4. No cards/wrappers — hairline line separators only.
-   5. Lightweight motion — subtle, respects reduced-motion.
+   3. Simple & lightweight - minimal token set, flat surfaces.
+   4. No cards/wrappers - hairline line separators only.
+   5. Lightweight motion - subtle, respects reduced-motion.
    6. Inline icons for fast context.
    ========================================================================== */
 @import "./fonts.css";

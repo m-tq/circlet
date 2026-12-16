@@ -30,12 +30,14 @@ export function buildRuntimeScript(config) {
   }
 
   function request(kind, payload) {
+    if (pendingRequests.size >= 16) return Promise.reject(new Error('Circle bridge request queue is full.'));
     return new Promise((resolve, reject) => {
       const id = nextId('req');
+      const timeoutMs = kind === 'wallet' ? 600000 : 95000;
       const timer = setTimeout(() => {
         pendingRequests.delete(id);
         reject(new Error('Circle request timed out: ' + kind));
-      }, 95000);
+      }, timeoutMs);
       pendingRequests.set(id, { resolve: resolve, reject: reject, timer: timer });
       try {
         parentWindow.postMessage({

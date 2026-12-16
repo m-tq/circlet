@@ -13,9 +13,11 @@ import {
   setActiveNetwork
 } from "../core/settings.js";
 import {
+  CIRCLE_BRIDGE_METHODS,
   bytesToDataUrl,
   bytesToText,
   circleInfo,
+  circleResourceKey,
   circleUri,
   explorerAddressUrl,
   extractHtmlTitle,
@@ -33,6 +35,7 @@ import {
   programView,
   resolveTarget,
   rpc,
+  sha256Hex,
   shortAddress
 } from "../core/octra.js";
 import { buildDocument } from "../core/render.js";
@@ -40,6 +43,9 @@ import { buildDocument } from "../core/render.js";
 const PARAMS = new URLSearchParams(location.search);
 const DEFAULT_FAVICON = chrome.runtime.getURL("assets/icon.svg");
 const SANDBOX_URL = chrome.runtime.getURL("sandbox.html");
+const PINNED_ASSET_ROOTS = {
+  "oct3kLanJnhYt1Bws1VXpjBvBqyeCXPbaWg8kLMCv7pZYz3": "d120826ebf4bdb1f62d701736630da8c70a279e5559e8c3e981abfb10a64921c4510af096ec2aa28492b4c6942af53fd5861c356ad440eb5953dd4c02fbeb86a"
+};
 const SEALED_TTL_MS = 15 * 60 * 1000;
 const MAX_STORAGE_ENTRIES = 256;
 const MAX_STORAGE_VALUE = 64 * 1024;
@@ -132,7 +138,8 @@ const state = {
   assetCache: new Map(),
   objectUrls: [],
   dappResolve: null,
-  pausedNoticeKey: ""
+  pausedNoticeKey: "",
+  bridgeGrants: new Map()
 };
 
 bindStaticControls();
@@ -146,9 +153,7 @@ async function init() {
   window.SynteqUI?.sidebarClose();
   document.addEventListener("DOMContentLoaded", () => window.SynteqUI?.sidebarClose());
   setTimeout(() => window.SynteqUI?.sidebarClose(), 80);
-  try {
-    if (localStorage.getItem("circlet:viewer:topbar") === "hidden") setTopbarHidden(true, false);
-  } catch {}
+  setTopbarHidden(true, false);
   state.settings = await loadSettings();
   if (PARAMS.get("net") && PARAMS.get("net") !== state.settings.activeNetworkId) {
     state.settings = await setActiveNetwork(PARAMS.get("net"));
@@ -770,20 +775,42 @@ function setLoading(active) {
   } catch {}
 }
 
+function isLocalNetwork(entry) {
+  return Boolean(entry) && (
+    entry.id === "local" ||
+    entry.id === "local-lab" ||
+    entry.type === "local" ||
+    /local/i.test(entry.id || "")
+  );
+}
+
 function refreshNetworkUi() {
   const network = state.network || activeNetwork(state.settings);
   els.networkLabel.textContent = network?.name || "Octra";
   document.querySelectorAll(".c-netseg [data-network]").forEach((button) => {
-    const target = state.settings.networks.find((entry) => entry.id === button.dataset.network || entry.type === button.dataset.network) || null;
-    const isActive = Boolean(target && target.id === network.id);
+    const requested = button.dataset.network;
+    const target = state.settings.networks.find((entry) => entry.id === requested) ||
+      (requested === "local"
+        ? state.settings.networks.find((entry) => isLocalNetwork(entry))
+        : state.settings.networks.find((entry) => entry.type === requested && !isLocalNetwork(entry))) ||
+      null;
+    const isActive = Boolean(target && (
+      target.id === network.id ||
+      (requested === "local" && isLocalNetwork(network))
+    ));
     button.classList.toggle("sq-seg__btn--active", isActive);
     button.setAttribute("aria-pressed", String(isActive));
   });
 }
 
 async function switchNetwork(networkId) {
-  if (!networkId || networkId === state.network.id) return;
-  state.settings = await setActiveNetwork(networkId);
+  const resolved = state.settings.networks.find((entry) =>
+    entry.id === networkId ||
+    (networkId === "local" && isLocalNetwork(entry))
+  );
+  const targetId = resolved?.id || networkId;
+  if (!targetId || targetId === state.network.id) return;
+  state.settings = await setActiveNetwork(targetId);
   state.network = activeNetwork(state.settings);
   refreshNetworkUi();
   reloadCurrent();
@@ -891,6 +918,10 @@ async function openEntry(entry, options = {}) {
   try {
     const info = entry.info || (await circleInfo(state.network, entry.circleId));
     const mode = isSealedInfo(info) ? "sealed" : "public";
+    const pinnedRoot = PINNED_ASSET_ROOTS[entry.circleId];
+    if (pinnedRoot && info.assets_root !== pinnedRoot) {
+      throw new Error("pinned Circle asset root mismatch");
+    }
     let unlock = passphrase;
     if (mode === "sealed" && !unlock) {
       unlock = await getStoredPassphrase(entry.circleId);
@@ -999,6 +1030,26 @@ async function openEntry(entry, options = {}) {
   }
 }
 
+async function loadSealedCiphertext(circleId, path) {
+  let status;
+  try {
+    status = await sendWebcli("status");
+  } catch {
+    return null;
+  }
+  if (!status?.wallet?.address) return null;
+  try {
+    const resourceKey = await circleResourceKey(circleId, path);
+    const response = await sendWebcli("request", {
+      path: `/api/circle/asset_ciphertext_by_key?circle_id=${encodeURIComponent(circleId)}&resource_key=${encodeURIComponent(resourceKey)}`
+    });
+    if (!response) return null;
+    return { ...response, canonical_path: response.canonical_path || response.asset_path || path };
+  } catch {
+    return null;
+  }
+}
+
 async function loadCircleAsset(circleId, rawPath, options = {}) {
   const path = normalizePath(rawPath);
   const key = `${circleId}:${path}`;
@@ -1008,7 +1059,7 @@ async function loadCircleAsset(circleId, rawPath, options = {}) {
     if (circleId === state.circleId) {
       if (state.mode === "sealed") {
         if (!state.passphrase) throw new Error("Open the sealed Circle before reading its resources.");
-        asset = await fetchSealedCircleAsset(state.network, circleId, path, state.passphrase);
+        asset = await fetchSealedCircleAsset(state.network, circleId, path, state.passphrase, { loadCiphertext: loadSealedCiphertext });
       } else {
         asset = await fetchCircleAsset(state.network, circleId, path);
       }
@@ -1566,51 +1617,374 @@ async function handleRpcRequest(id, payload) {
   respond(id, true, JSON.stringify(response));
 }
 
-async function handleBridgeRequest(id, payload) {
-  const method = String(payload.method || "");
-  const input = payload.payload && typeof payload.payload === "object" ? payload.payload : {};
-  if (method === "circle.context") {
-    respond(id, true, runtimeContext());
-    return;
+const BRIDGE_WRITE_PATHS = {
+  "sealed_slot.put": "/api/circle/sealed_slot_put",
+  "sealed_state.put": "/api/circle/sealed_slot_put",
+  "slot_policy.put": "/api/circle/slot_policy_put",
+  "state_policy.put": "/api/circle/slot_policy_put",
+  "state_descriptor.put": "/api/circle/state_descriptor_put",
+  "balance_cell.put": "/api/circle/balance_cell_put",
+  "register_cell.put": "/api/circle/register_cell_put",
+  "object.policy.define": "/api/circle/object_policy_define",
+  "object.bind": "/api/circle/object_bind",
+  "object.member.attach": "/api/circle/object_member_attach",
+  "object.member.detach": "/api/circle/object_member_detach",
+  "object.transition.apply": "/api/circle/object_transition_apply",
+  "transport_policy.put": "/api/circle/transport_policy_put",
+  "hfhe_policy.put": "/api/circle/hfhe_policy_put",
+  "key_policy.put": "/api/circle/key_policy_put",
+  "key.grant": "/api/circle/key_grant",
+  "key.extend": "/api/circle/key_extend",
+  "key.revoke": "/api/circle/key_revoke",
+  "key.erase": "/api/circle/key_erase",
+  "outbox.open": "/api/circle/outbox_open",
+  "relay.claim": "/api/circle/relay_claim",
+  "relay.cancel": "/api/circle/relay_cancel",
+  "ingress.commit": "/api/circle/ingress_commit"
+};
+
+function bridgeCircleId(input) {
+  if (input.address) throw new Error("bridge target override denied");
+  if (input.circle_id && input.circle_id !== state.circleId) throw new Error("bridge target override denied");
+  return state.circleId;
+}
+
+function bridgeEncode(value) {
+  return encodeURIComponent(String(value ?? ""));
+}
+
+function bridgeRequired(input, key, method) {
+  if (!input[key]) throw new Error(`${method} requires ${key}`);
+  return bridgeEncode(input[key]);
+}
+
+function bridgeReadPath(method, input, circleId) {
+  const cid = bridgeEncode(circleId);
+  switch (method) {
+    case "program.storage": return `/api/program/storage?circle_id=${cid}&key=${bridgeRequired(input, "key", method)}`;
+    case "sealed_slot.read": return `/api/circle/asset_ciphertext_by_slot?circle_id=${cid}&slot_ref=${bridgeRequired(input, "slot_ref", method)}`;
+    case "sealed_state.read": return `/api/circle/asset_ciphertext_by_state?circle_id=${cid}&state_ref=${bridgeRequired(input, "state_ref", method)}`;
+    case "slot_policy.read": return `/api/circle/slot_policy?circle_id=${cid}&slot_ref=${bridgeRequired(input, "slot_ref", method)}`;
+    case "state_policy.read": return `/api/circle/state_policy?circle_id=${cid}&state_ref=${bridgeRequired(input, "state_ref", method)}`;
+    case "state_descriptor.read": return `/api/circle/state_descriptor?circle_id=${cid}&state_ref=${bridgeRequired(input, "state_ref", method)}`;
+    case "balance_cell.read": return `/api/circle/balance_cell?circle_id=${cid}&state_ref=${bridgeRequired(input, "state_ref", method)}`;
+    case "balance_binding.read": return `/api/circle/balance_binding?circle_id=${cid}&subject_addr=${bridgeRequired(input, "subject_addr", method)}`;
+    case "balance_workflow.read": return `/api/circle/balance_workflow?circle_id=${cid}&workflow_ref=${bridgeRequired(input, "workflow_ref", method)}`;
+    case "object.refs.read": return `/api/circle/object_refs?circle_id=${cid}`;
+    case "object.list.read": return `/api/circle/object_list?circle_id=${cid}`;
+    case "object.detail.read": return `/api/circle/object_detail?circle_id=${cid}&object_ref=${bridgeRequired(input, "object_ref", method)}`;
+    case "object.member.read": return `/api/circle/object_member?circle_id=${cid}&object_ref=${bridgeRequired(input, "object_ref", method)}&member_ref=${bridgeRequired(input, "member_ref", method)}`;
+    case "object.summary.read": return `/api/circle/object_summary?circle_id=${cid}&object_ref=${bridgeRequired(input, "object_ref", method)}`;
+    case "object.members.read": return `/api/circle/object_members?circle_id=${cid}&object_ref=${bridgeRequired(input, "object_ref", method)}`;
+    case "register_cell.read": return `/api/circle/register_cell?circle_id=${cid}&state_ref=${bridgeRequired(input, "state_ref", method)}`;
+    case "register_binding.read": return `/api/circle/register_binding?circle_id=${cid}&register_ref=${bridgeRequired(input, "register_ref", method)}`;
+    case "register_workflow.read": return `/api/circle/register_workflow?circle_id=${cid}&workflow_ref=${bridgeRequired(input, "workflow_ref", method)}`;
+    case "transport_policy.read": return `/api/circle/transport_policy?circle_id=${cid}`;
+    case "hfhe_policy.read": return `/api/circle/hfhe_policy?circle_id=${cid}`;
+    case "key_policy.read": return `/api/circle/key_policy?circle_id=${cid}&key_id=${bridgeRequired(input, "key_id", method)}`;
+    case "outbox.intent": return `/api/circle/outbox_intent?circle_id=${cid}&intent_id=${bridgeRequired(input, "intent_id", method)}`;
+    case "outbox.claim": return `/api/circle/outbox_claim?circle_id=${cid}&intent_id=${bridgeRequired(input, "intent_id", method)}`;
+    case "outbox.status": return `/api/circle/outbox_status?circle_id=${cid}&intent_id=${bridgeRequired(input, "intent_id", method)}`;
+    case "ingress.packet": return `/api/circle/ingress_packet?circle_id=${cid}&intent_id=${bridgeRequired(input, "intent_id", method)}`;
+    default: return null;
+  }
+}
+
+function bridgeAmountRaw(text) {
+  const value = String(text ?? "");
+  if (!/^(0|[1-9][0-9]{0,12})(\.[0-9]{1,6})?$/.test(value)) throw new Error("amount requires OCT with up to six decimal places");
+  const [whole, fraction = ""] = value.split(".");
+  const raw = BigInt(whole) * 1000000n + BigInt(fraction.padEnd(6, "0"));
+  if (raw > 9223372036854775807n) throw new Error("amount exceeds range");
+  return raw.toString();
+}
+
+function bridgeFieldsText(input) {
+  const entries = Object.entries(input || {}).filter(([key]) => !["ou", "fee", "pin", "circle_id", "address"].includes(key));
+  return entries.slice(0, 12).map(([key, value]) => {
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    return `${key}: ${String(text ?? "none").slice(0, 160)}`;
+  });
+}
+
+async function sendWebcliRequest(path, method = "GET", body = null) {
+  return sendWebcli("request", { path, method, body });
+}
+
+async function ensureBridgeGrant(method) {
+  let status;
+  try {
+    status = await sendWebcli("status");
+  } catch {
+    throw Object.assign(new Error("webcli is not reachable. Open Wallets to connect."), { code: 4900 });
+  }
+  if (!status?.wallet?.address) {
+    const wallets = Array.isArray(status?.browser?.wallets) ? status.browser.wallets : [];
+    if (!wallets.length) throw Object.assign(new Error("No wallet in webcli. Open Wallets to connect."), { code: 4100 });
+    const approval = await showDappApproval({
+      title: "Connect wallet",
+      description: "This Circle needs a webcli wallet session for runtime access.",
+      details: { Circle: state.display, Method: method, Network: state.network.name },
+      needsWallet: true,
+      needsPin: true,
+      wallets
+    });
+    if (!approval) throw Object.assign(new Error("User rejected the request."), { code: 4001 });
+    await sendWebcli("login", { address: approval.wallet, pin: approval.pin });
+    status = await sendWebcli("status");
+  }
+  const wallet = status?.wallet;
+  if (!wallet?.address) throw Object.assign(new Error("Wallet is still locked."), { code: 4100 });
+  const grantKey = `${state.circleId}:${method}:${wallet.address}:${wallet.generation}`;
+  const expires = state.bridgeGrants.get(grantKey) || 0;
+  if (expires > Date.now()) {
+    return { address: wallet.address, generation: String(wallet.generation), wallet };
+  }
+  const approval = await showDappApproval({
+    title: "Circle runtime access",
+    description: `Allow this Circle to use ${method}?`,
+    details: { Circle: state.display, Method: method, Network: state.network.name, Wallet: shortAddress(wallet.address, 10, 7) },
+    needsWallet: false,
+    needsPin: false
+  });
+  if (!approval) throw Object.assign(new Error("User rejected the request."), { code: 4001 });
+  state.bridgeGrants.set(grantKey, Date.now() + 5 * 60 * 1000);
+  return { address: wallet.address, generation: String(wallet.generation), wallet };
+}
+
+async function approveBridgePin(title, details) {
+  const approval = await showDappApproval({
+    title,
+    description: "Enter your webcli wallet PIN to authorize this action. The PIN is sent only to local webcli.",
+    details,
+    needsWallet: false,
+    needsPin: true
+  });
+  if (!approval?.pin) throw Object.assign(new Error("User cancelled the request."), { code: 4001 });
+  return approval.pin;
+}
+
+async function bridgeWrite(method, input, path) {
+  const circleId = bridgeCircleId(input);
+  await ensureBridgeGrant(method);
+  const fee = String(input.ou || input.fee || (input.ciphertext_b64 ? "3000" : "1000"));
+  const pin = await approveBridgePin("Confirm Circle action", {
+    Method: method,
+    Circle: circleId,
+    Fields: bridgeFieldsText(input),
+    Fee: `${fee} ou`
+  });
+  return sendWebcliRequest(path, "POST", {
+    ...input,
+    circle_id: circleId,
+    ou: fee,
+    pin
+  });
+}
+
+async function bridgeProgramCall(input) {
+  const circleId = bridgeCircleId(input);
+  const method = String(input.method || "");
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(method)) throw new Error("invalid program method");
+  await ensureBridgeGrant("program.call");
+  const status = await sendWebcli("status");
+  const wallet = status?.wallet;
+  if (!wallet?.address) throw new Error("Wallet session unavailable.");
+  const amount = String(input.amount ?? "0");
+  const rawAmount = bridgeAmountRaw(amount);
+  const params = input.params_raw !== undefined ? input.params_raw : input.params ?? [];
+  const paramsText = input.params_raw !== undefined ? input.params_raw : JSON.stringify(params);
+  const quote = await sendWebcliRequest(`/api/fee?op=circle_call`).catch(() => null);
+  const minimum = quote?.minimum ?? null;
+  let estimate = null;
+  try {
+    const info = await sendWebcliRequest(`/api/circle/info?work=1&circle_id=${bridgeEncode(circleId)}&method=${bridgeEncode(method)}&params=${bridgeEncode(paramsText)}&amount=${bridgeEncode(rawAmount)}`);
+    estimate = info?.call_estimate || null;
+  } catch {}
+  const fee = String(input.ou || input.fee || estimate?.ou_needed || minimum || "1000");
+  const pin = await approveBridgePin("Confirm program call", {
+    Method: method,
+    Circle: circleId,
+    Amount: `${amount} OCT`,
+    Fee: `${fee} ou`,
+    Params: paramsText.slice(0, 1000)
+  });
+  const body = {
+    ...input,
+    circle_id: circleId,
+    method,
+    amount: rawAmount,
+    ou: fee,
+    expected_wallet: wallet.address,
+    expected_generation: String(wallet.generation),
+    pin
+  };
+  delete body.address;
+  delete body.fee;
+  if (input.params_raw !== undefined) {
+    delete body.params;
+    delete body.approved_params;
+  } else {
+    body.params = params;
+    body.approved_params = params;
+  }
+  if (estimate?.parent_root && estimate?.ou_needed != null) {
+    body.estimate_parent_root = estimate.parent_root;
+    body.estimate_ou_needed = String(estimate.ou_needed);
+  }
+  return sendWebcliRequest("/api/program/call", "POST", body);
+}
+
+async function executeBridgeMethod(method, input) {
+  const circleId = state.circleId;
+  if (method === "circle.context") return runtimeContext();
+  if (method === "circle.asset") {
+    if (state.mode !== "public") throw new Error("plain asset access requires a public circle");
+    if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).join(",") !== "path") {
+      throw new Error("circle asset request fields differ");
+    }
+    const asset = await loadCircleAsset(state.circleId, normalizePath(input.path));
+    const body = asset.body;
+    if (body.byteLength > 1024 * 1024) throw new Error("circle asset response exceeds limit");
+    return {
+      body_b64: bytesToBase64(body),
+      body_sha256: await sha256Hex(body),
+      content_type: asset.contentType,
+      path: asset.path,
+      size_bytes: body.byteLength
+    };
   }
   if (method === "program.info") {
-    const response = await forwardCircleRpcPayload(state.network, {
+    const response = await rpc(state.network, {
       jsonrpc: "2.0",
       id: 1,
       method: "octra_circleProgramInfo",
       params: [state.circleId]
     });
-    respond(id, true, response.error ? state.info : response.result ?? state.info);
-    return;
+    if (response?.error) return state.info;
+    return response?.result ?? state.info;
   }
   if (method === "program.view") {
-    const result = await programView(state.network, state.circleId, input.method, Array.isArray(input.params) ? input.params : []);
-    respond(id, true, result);
-    return;
+    bridgeCircleId(input);
+    return programView(state.network, circleId, input.method, Array.isArray(input.params) ? input.params : []);
   }
-  if (method === "rpc") {
-    const response = await forwardCircleRpcPayload(state.network, input);
-    respond(id, true, response);
-    return;
+  if (method === "program.abi") throw new Error("program.abi disabled in native sealed mode");
+  if (method === "program.storage") {
+    bridgeCircleId(input);
+    await ensureBridgeGrant(method);
+    return sendWebcliRequest(bridgeReadPath(method, input, circleId));
   }
-  if (method === "circle.asset") {
-    const asset = await loadCircleAsset(state.circleId, input.path || "/index.html");
-    respond(id, true, {
-      circle_id: asset.circleId,
-      canonical_path: asset.path,
-      content_type: asset.contentType,
-      size_bytes: String(asset.body.byteLength),
-      body_b64: bytesToBase64(asset.body)
-    });
-    return;
+  if (method === "program.call") return bridgeProgramCall(input);
+  if (method === "wallet.info") {
+    await ensureBridgeGrant(method);
+    const info = await sendWebcliRequest("/api/wallet");
+    return { address: info.address, public_key: info.public_key };
   }
-  if (method === "circle.context.info") {
-    respond(id, true, state.info || {});
-    return;
+  if (method === "wallet.balance") {
+    await ensureBridgeGrant(method);
+    const info = await sendWebcliRequest("/api/balance");
+    return { public_balance: info.public_balance, nonce: info.nonce, account_unknown: info.account_unknown === true };
+  }
+  if (method === "wallet.keys") {
+    await ensureBridgeGrant(method);
+    const info = await sendWebcliRequest("/api/keys");
+    return { address: info.address, public_key: info.public_key, view_pubkey: info.view_pubkey };
+  }
+  if (method === "wallet.send") {
+    if (Object.hasOwn(input, "message")) throw new Error("wallet.send message is not supported");
+    const to = String(input.to || "");
+    if (!/^oct[1-9A-HJ-NP-Za-km-z]{44}$/.test(to)) throw new Error("wallet.send recipient must be an octra address");
+    await ensureBridgeGrant(method);
+    const amount = String(input.amount || "");
+    const rawAmount = bridgeAmountRaw(amount);
+    const referenceFee = BigInt(rawAmount) < 1000000000n ? "10000" : "30000";
+    const fee = String(input.ou || input.fee || referenceFee);
+    const pin = await approveBridgePin("Confirm wallet transfer", { To: to, Amount: `${amount} OCT`, Fee: `${fee} ou` });
+    return sendWebcliRequest("/api/send", "POST", { to, amount, ou: fee, pin });
+  }
+  if (method === "circle.deploy") {
+    const profile = ["public", "sealed", "scoped", "circle"].includes(input.profile) ? input.profile : "public";
+    const resourceMode = profile === "public" ? "public_resources" : "sealed_read";
+    await ensureBridgeGrant(method);
+    const quote = await sendWebcliRequest("/api/fee?op=deploy_circle").catch(() => null);
+    const fee = String(input.ou || quote?.minimum || "100000");
+    const pin = await approveBridgePin("Confirm Circle deploy", { Profile: profile, Fee: `${fee} ou` });
+    const payload = {
+      runtime: "octb",
+      privacy_class: profile,
+      browser_mode: "native_sealed",
+      resource_mode: resourceMode,
+      code_b64: null,
+      policy_hash: null,
+      members_root: null,
+      export_policy: null,
+      limits: { max_stable_bytes: "33554432", max_assets_bytes: "33554432", max_inline_value: "65536", max_wasm_bytes: "33554432" },
+      ou: fee,
+      pin
+    };
+    const result = await sendWebcliRequest("/api/circle/deploy", "POST", payload);
+    return { ...result, profile };
+  }
+  if (method === "circle.asset_plain") {
+    const circle = bridgeCircleId(input);
+    await ensureBridgeGrant(method);
+    const fee = String(input.ou || input.fee || "3000");
+    const pin = await approveBridgePin("Confirm Circle asset", { Path: input.path, ContentType: input.content_type, Fee: `${fee} ou` });
+    return sendWebcliRequest("/api/circle/asset_plain", "POST", { ...input, circle_id: circle, ou: fee, pin });
+  }
+  if (method === "compute.request") {
+    const circle = bridgeCircleId(input);
+    await ensureBridgeGrant(method);
+    const pin = await approveBridgePin("Confirm compute terms", { Circle: circle, Method: input.method_name || "", FeeCap: input.fee_cap || "" });
+    return sendWebcliRequest("/api/circle/compute", "POST", { ...input, circle_id: circle, pin });
+  }
+  if (method === "fhe.decrypt") throw new Error("circle plaintext disclosure disabled");
+  if (method.startsWith("fhe.")) {
+    const circle = bridgeCircleId(input);
+    await ensureBridgeGrant(method);
+    const path = `/api/circle/fhe/${method.slice(4)}`;
+    const body = { ...input, circle_id: circle };
+    if (method === "fhe.encrypt") body.pin = await approveBridgePin("Confirm FHE encryption", { Circle: circle, Value: String(input.value ?? "") });
+    return sendWebcliRequest(path, "POST", body);
+  }
+  if (method === "relay.request") {
+    await ensureBridgeGrant(method);
+    return sendWebcliRequest("/api/relay/request", "POST", input);
+  }
+  if (method === "relay.status") {
+    await ensureBridgeGrant(method);
+    const suffix = input.request_id ? `?request_id=${bridgeEncode(input.request_id)}` : "";
+    return sendWebcliRequest(`/api/relay/status${suffix}`);
+  }
+  if (method === "relay.response" || method === "relay.receipt" || method === "relay.ingress") {
+    if (!input.request_id) throw new Error(`${method} requires request_id`);
+    await ensureBridgeGrant(method);
+    return sendWebcliRequest(`/api/relay/${method.slice(6)}?request_id=${bridgeEncode(input.request_id)}`);
+  }
+  if (method === "relay.health") {
+    await ensureBridgeGrant(method);
+    return sendWebcliRequest("/api/relay/health");
+  }
+  if (BRIDGE_WRITE_PATHS[method]) return bridgeWrite(method, input, BRIDGE_WRITE_PATHS[method]);
+  const readPath = bridgeReadPath(method, input, circleId);
+  if (readPath) {
+    bridgeCircleId(input);
+    await ensureBridgeGrant(method);
+    return sendWebcliRequest(readPath);
   }
   throw Object.assign(new Error(`Unsupported Circle runtime method: ${method}`), { code: 4200 });
 }
 
+async function handleBridgeRequest(id, payload) {
+  const method = String(payload.method || "");
+  const input = payload.payload && typeof payload.payload === "object" ? payload.payload : {};
+  try {
+    const result = await executeBridgeMethod(method, input);
+    respond(id, true, result);
+  } catch (error) {
+    respond(id, false, null, error?.message || "Circle bridge request failed.", error?.code || -32603);
+  }
+}
 function runtimeContext() {
   return {
     circle_id: state.circleId,
@@ -1624,7 +1998,8 @@ function runtimeContext() {
     owner: state.info?.owner || null,
     privacy_class: state.info?.privacy_class || null,
     resource_mode: state.info?.resource_mode || null,
-    browser_mode: state.info?.browser_mode || null
+    browser_mode: state.info?.browser_mode || null,
+    bridge_methods: CIRCLE_BRIDGE_METHODS
   };
 }
 

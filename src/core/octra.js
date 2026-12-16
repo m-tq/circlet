@@ -290,6 +290,85 @@ export function isCircleNotFound(error) {
   return Number(error?.code) === 112 || /circle\s+not\s+found|not\s+found/i.test(detail);
 }
 
+export const CIRCLE_BRIDGE_METHODS = Object.freeze([
+  "circle.context",
+  "circle.asset",
+  "circle.deploy",
+  "circle.asset_plain",
+  "compute.request",
+  "program.info",
+  "program.view",
+  "program.call",
+  "program.storage",
+  "program.abi",
+  "sealed_slot.read",
+  "sealed_slot.put",
+  "sealed_state.read",
+  "sealed_state.put",
+  "slot_policy.read",
+  "slot_policy.put",
+  "state_policy.read",
+  "state_policy.put",
+  "state_descriptor.read",
+  "state_descriptor.put",
+  "balance_cell.read",
+  "balance_cell.put",
+  "balance_binding.read",
+  "balance_workflow.read",
+  "object.refs.read",
+  "object.list.read",
+  "object.detail.read",
+  "object.member.read",
+  "object.summary.read",
+  "object.members.read",
+  "object.policy.define",
+  "object.bind",
+  "object.member.attach",
+  "object.member.detach",
+  "object.transition.apply",
+  "register_cell.read",
+  "register_cell.put",
+  "register_binding.read",
+  "register_workflow.read",
+  "transport_policy.read",
+  "transport_policy.put",
+  "hfhe_policy.read",
+  "hfhe_policy.put",
+  "key_policy.read",
+  "key_policy.put",
+  "key.grant",
+  "key.extend",
+  "key.revoke",
+  "key.erase",
+  "outbox.open",
+  "outbox.intent",
+  "outbox.claim",
+  "outbox.status",
+  "relay.claim",
+  "relay.cancel",
+  "ingress.commit",
+  "ingress.packet",
+  "wallet.info",
+  "wallet.balance",
+  "wallet.keys",
+  "wallet.send",
+  "fhe.load_pk",
+  "fhe.encrypt",
+  "fhe.decrypt",
+  "fhe.commit",
+  "fhe.pedersen",
+  "fhe.serialize_cipher",
+  "fhe.deserialize_cipher",
+  "fhe.verify_zero",
+  "fhe.verify_bound",
+  "relay.request",
+  "relay.status",
+  "relay.response",
+  "relay.receipt",
+  "relay.ingress",
+  "relay.health"
+]);
+
 export function isSealedInfo(info) {
   if (!info) return false;
   const mode = String(info.resource_mode || "").toLowerCase();
@@ -299,7 +378,9 @@ export function isSealedInfo(info) {
     mode.includes("encrypted") ||
     privacy.includes("sealed") ||
     privacy.includes("private") ||
-    privacy.includes("encrypted")
+    privacy.includes("encrypted") ||
+    privacy === "scoped" ||
+    privacy === "circle"
   );
 }
 
@@ -343,7 +424,8 @@ export async function fetchSealedCircleAsset(network, circleId, path, passphrase
     const cached = getCache(assetCache, key);
     if (cached !== undefined) return cached;
   }
-  const ciphertext = await fetchCiphertext(network, circleId, cleanPath);
+  let ciphertext = options.loadCiphertext ? await options.loadCiphertext(circleId, cleanPath).catch(() => null) : null;
+  if (!ciphertext) ciphertext = await fetchCiphertext(network, circleId, cleanPath);
   if (!ciphertext?.ciphertext_b64 || !ciphertext?.key_id || !ciphertext?.plaintext_hash) {
     throw new Error("Sealed asset metadata is incomplete.");
   }
@@ -680,7 +762,7 @@ function frameBytes(bytes) {
   return out;
 }
 
-async function circleResourceKey(circleId, canonicalPath) {
+export async function circleResourceKey(circleId, canonicalPath) {
   const encoder = new TextEncoder();
   const frames = [
     encoder.encode("octra:circle_resource_key:v1"),

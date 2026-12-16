@@ -1,4 +1,6 @@
 import {
+  CIRCLE_BRIDGE_METHODS,
+  bytesToBase64,
   bytesToDataUrl,
   bytesToText,
   circleUri,
@@ -14,6 +16,8 @@ const MAX_ASSET_BYTES = 32 * 1024 * 1024;
 const MAX_TEXT_BYTES = 4 * 1024 * 1024;
 const MAX_CSS_BYTES = 2 * 1024 * 1024;
 const MODULE_CONTENT_TYPE = "text/javascript;charset=utf-8";
+const MAX_FRAME_SCRIPTS = 64;
+const MAX_FRAME_SCRIPT_BYTES = 4 * 1024 * 1024;
 
 export async function buildDocument(options) {
   const doc = new DOMParser().parseFromString(String(options.html || ""), "text/html");
@@ -72,7 +76,8 @@ export async function buildDocument(options) {
       owner: ctx.info?.owner || null,
       privacy_class: ctx.info?.privacy_class || null,
       resource_mode: ctx.info?.resource_mode || null,
-      browser_mode: ctx.info?.browser_mode || null
+      browser_mode: ctx.info?.browser_mode || null,
+      bridge_methods: CIRCLE_BRIDGE_METHODS
     },
     storage: options.storage || { local: {}, session: {} }
   });
@@ -81,6 +86,7 @@ export async function buildDocument(options) {
   await processDocument(doc, ctx);
   rewriteAnchors(doc, ctx);
   escapeRawText(doc);
+  encodeFrameScripts(doc);
 
   return {
     html: `<!doctype html>\n${doc.documentElement.outerHTML}`,
@@ -91,13 +97,13 @@ export async function buildDocument(options) {
 function contentSecurityPolicy(ctx) {
   return [
     "default-src 'none'",
-    "script-src 'unsafe-inline' 'unsafe-eval' data: blob:",
-    "style-src 'unsafe-inline' data: blob:",
-    "img-src data: blob:",
-    "font-src data: blob:",
-    "media-src data: blob:",
+    "script-src data:",
+    "style-src 'unsafe-inline'",
+    "img-src data:",
+    "font-src data:",
+    "media-src data:",
     "connect-src 'none'",
-    "worker-src blob: data:",
+    "worker-src 'none'",
     "object-src 'none'",
     "frame-src 'none'",
     "child-src 'none'",
@@ -528,6 +534,41 @@ function escapeRawText(doc) {
 
 function escapeClosing(source, tag) {
   return String(source || "").replace(new RegExp(`</${tag}`, "gi"), `<\\/${tag}`);
+}
+
+function executableFrameScript(node) {
+  const type = String(node.getAttribute("type") || "").trim().toLowerCase();
+  return [
+    "",
+    "module",
+    "application/javascript",
+    "text/javascript",
+    "application/ecmascript",
+    "text/ecmascript",
+    "application/x-javascript"
+  ].includes(type);
+}
+
+function encodeFrameScripts(doc) {
+  const scripts = [...doc.querySelectorAll("script")].filter(executableFrameScript);
+  if (scripts.length > MAX_FRAME_SCRIPTS) {
+    throw new Error("Circle script count exceeds limit.");
+  }
+  let total = 0;
+  for (const node of scripts) {
+    if (node.hasAttribute("src")) {
+      throw new Error("Circle script source was not materialized.");
+    }
+    const bytes = new TextEncoder().encode(node.textContent || "");
+    total += bytes.length;
+    if (total > MAX_FRAME_SCRIPT_BYTES) {
+      throw new Error("Circle script bytes exceed limit.");
+    }
+    node.textContent = "";
+    node.removeAttribute("integrity");
+    node.removeAttribute("crossorigin");
+    node.setAttribute("src", `data:application/javascript;base64,${bytesToBase64(bytes)}`);
+  }
 }
 
 function guessContentType(url) {
